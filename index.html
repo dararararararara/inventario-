@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Inventarios - Hoja estilo Excel</title>
+  <link rel="preconnect" href="https://cdn.jsdelivr.net">
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    :root{--bg:#0f172a;--panel:#111827;--text:#e5e7eb;--muted:#9ca3af;--accent:#22c55e;--border:#334155;--hover:#1f2937}
+    *{box-sizing:border-box}
+    html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.4 system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, Arial, "Apple Color Emoji","Segoe UI Emoji"}
+    .app{display:flex;flex-direction:column;height:100%}
+    header{padding:12px;border-bottom:1px solid var(--border);background:var(--panel);position:sticky;top:0;z-index:10}
+    .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+    .row + .row{margin-top:8px}
+    input[type="text"],input[type="number"],select{background:#0b1220;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:8px 10px;outline:none}
+    input[type="number"]{width:100px}
+    .btn{background:var(--hover);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px 12px;cursor:pointer}
+    .btn.primary{background:var(--accent);border-color:#16a34a;color:#06210e}
+    .btn.warn{background:#f59e0b;border-color:#d97706;color:#1f1300}
+    .btn:disabled{opacity:.6;cursor:not-allowed}
+    .spacer{flex:1}
+    main{padding:12px;overflow:auto}
+    .caption{text-align:left;margin:8px 0 12px 2px}
+    .caption h1{margin:0;font-size:18px}
+    .caption h2{margin:2px 0 0;font-size:13px;color:var(--muted);font-weight:500}
+    table{border-collapse:collapse;min-width:max(800px,100%);background:#0b1220;border:1px solid var(--border)}
+    th,td{border:1px solid var(--border);padding:8px 10px;min-width:120px;max-width:360px;vertical-align:top}
+    th{position:sticky;top:0;background:#111827}
+    td,th{outline:none}
+    td[contenteditable="true"]:focus, th[contenteditable="true"]:focus{box-shadow:inset 0 0 0 2px var(--accent)}
+    .toolbar{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+    .hint{color:var(--muted);font-size:12px}
+    footer{padding:10px;border-top:1px solid var(--border);color:var(--muted);font-size:12px;background:var(--panel)}
+    .hidden{display:none}
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div class="row">
+        <input id="title" type="text" placeholder="Título del inventario">
+        <input id="subtitle" type="text" placeholder="Subtítulo">
+        <span class="spacer"></span>
+        <input id="cols" type="number" min="1" max="100" value="5" aria-label="Columnas">
+        <input id="rows" type="number" min="1" max="1000" value="10" aria-label="Filas">
+        <button id="build" class="btn primary">Crear</button>
+        <button id="addCol" class="btn">Añadir columna</button>
+        <button id="addRow" class="btn">Añadir fila</button>
+        <button id="delLastCol" class="btn warn">Quitar última columna</button>
+        <button id="delLastRow" class="btn warn">Quitar última fila</button>
+      </div>
+      <div class="row">
+        <button id="downloadXlsx" class="btn primary">Descargar contenido (.xlsx)</button>
+        <button id="downloadCsv" class="btn">Descargar contenido (.csv)</button>
+        <button id="templateXlsx" class="btn">Descargar plantilla (.xlsx)</button>
+        <button id="templateCsv" class="btn">Descargar plantilla (.csv)</button>
+        <span class="spacer"></span>
+        <button id="saveJson" class="btn">Guardar a archivo (.json)</button>
+        <button id="openJsonBtn" class="btn">Cargar archivo (.json)</button>
+        <input id="openJson" class="hidden" type="file" accept=".json,application/json">
+      </div>
+      <div class="row hint">
+        La primera fila es el encabezado de columnas. Las celdas son editables.
+      </div>
+    </header>
+    <main>
+      <div class="caption">
+        <h1 id="captionTitle"></h1>
+        <h2 id="captionSubtitle"></h2>
+      </div>
+      <div id="tableWrap"></div>
+    </main>
+    <footer>
+      Funciona sin base de datos. Puedes guardar y volver a cargar tu tabla desde un archivo .json.
+    </footer>
+  </div>
+  <script>
+    const qs = s => document.querySelector(s)
+    const tableWrap = qs('#tableWrap')
+    const titleEl = qs('#title')
+    const subtitleEl = qs('#subtitle')
+    const capTitle = qs('#captionTitle')
+    const capSubtitle = qs('#captionSubtitle')
+    const colsEl = qs('#cols')
+    const rowsEl = qs('#rows')
+    const buildBtn = qs('#build')
+    const addColBtn = qs('#addCol')
+    const addRowBtn = qs('#addRow')
+    const delLastColBtn = qs('#delLastCol')
+    const delLastRowBtn = qs('#delLastRow')
+    const downloadXlsxBtn = qs('#downloadXlsx')
+    const downloadCsvBtn = qs('#downloadCsv')
+    const templateXlsxBtn = qs('#templateXlsx')
+    const templateCsvBtn = qs('#templateCsv')
+    const saveJsonBtn = qs('#saveJson')
+    const openJsonBtn = qs('#openJsonBtn')
+    const openJsonInput = qs('#openJson')
+
+    function buildGrid(cols, rows, headers, data) {
+      const table = document.createElement('table')
+      const thead = document.createElement('thead')
+      const trh = document.createElement('tr')
+      const h = headers && headers.length === cols ? headers : Array.from({length: cols}, (_,i)=>'Columna '+(i+1))
+      h.forEach(text=>{
+        const th = document.createElement('th')
+        th.contentEditable = "true"
+        th.textContent = text
+        trh.appendChild(th)
+      })
+      thead.appendChild(trh)
+      const tbody = document.createElement('tbody')
+      for (let r=0;r<rows;r++){
+        const tr = document.createElement('tr')
+        for (let c=0;c<cols;c++){
+          const td = document.createElement('td')
+          td.contentEditable = "true"
+          const v = data && data[r] && data[r][c] != null ? data[r][c] : ''
+          td.textContent = v
+          tr.appendChild(td)
+        }
+        tbody.appendChild(tr)
+      }
+      table.appendChild(thead)
+      table.appendChild(tbody)
+      tableWrap.innerHTML = ''
+      tableWrap.appendChild(table)
+      syncCaption()
+      return table
+    }
+
+    function getTable() {
+      return tableWrap.querySelector('table')
+    }
+
+    function syncCaption() {
+      capTitle.textContent = titleEl.value || ''
+      capSubtitle.textContent = subtitleEl.value || ''
+    }
+
+    function getHeaders() {
+      const t = getTable(); if (!t) return []
+      return Array.from(t.querySelectorAll('thead th')).map(th => th.textContent || '')
+    }
+
+    function getData() {
+      const t = getTable(); if (!t) return []
+      return Array.from(t.querySelectorAll('tbody tr')).map(tr =>
+        Array.from(tr.children).map(td => td.textContent || '')
+      )
+    }
+
+    function setColsRowsInputsFromTable() {
+      const t = getTable(); if (!t) return
+      colsEl.value = t.querySelectorAll('thead th').length
+      rowsEl.value = t.querySelectorAll('tbody tr').length
+    }
+
+    function addColumn() {
+      const t = getTable(); if (!t) return
+      const th = document.createElement('th')
+      th.contentEditable = "true"
+      th.textContent = 'Nueva'
+      t.querySelector('thead tr').appendChild(th)
+      t.querySelectorAll('tbody tr').forEach(tr=>{
+        const td = document.createElement('td')
+        td.contentEditable = "true"
+        tr.appendChild(td)
+      })
+      setColsRowsInputsFromTable()
+    }
+
+    function addRow() {
+      const t = getTable(); if (!t) return
+      const cols = t.querySelectorAll('thead th').length
+      const tr = document.createElement('tr')
+      for (let c=0;c<cols;c++){
+        const td = document.createElement('td')
+        td.contentEditable = "true"
+        tr.appendChild(td)
+      }
+      t.querySelector('tbody').appendChild(tr)
+      setColsRowsInputsFromTable()
+    }
+
+    function removeLastColumn() {
+      const t = getTable(); if (!t) return
+      const cols = t.querySelectorAll('thead th').length
+      if (cols<=1) return
+      t.querySelector('thead tr').lastElementChild.remove()
+      t.querySelectorAll('tbody tr').forEach(tr=>{
+        tr.lastElementChild && tr.lastElementChild.remove()
+      })
+      setColsRowsInputsFromTable()
+    }
+
+    function removeLastRow() {
+      const t = getTable(); if (!t) return
+      const rows = t.querySelectorAll('tbody tr').length
+      if (rows<=1) return
+      t.querySelector('tbody').lastElementChild.remove()
+      setColsRowsInputsFromTable()
+    }
+
+    function toAOA(includeContent=true, includeTemplate=false) {
+      const title = titleEl.value || ''
+      const subtitle = subtitleEl.value || ''
+      const headers = getHeaders()
+      const data = includeContent ? getData() : []
+      const aoa = []
+      if (title) aoa.push([title])
+      if (subtitle) aoa.push([subtitle])
+      if (headers.length) aoa.push(headers)
+      if (includeTemplate && !includeContent) {
+        const r = Math.max(parseInt(rowsEl.value)||0,1)
+        const empty = Array.from({length:r}, ()=>Array.from({length:headers.length}, ()=>'')) 
+        aoa.push(...empty)
+      }
+      if (includeContent) aoa.push(...data)
+      return aoa
+    }
+
+    function downloadBlob(filename, blob) {
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(blob)
+      a.download = filename
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      setTimeout(()=>URL.revokeObjectURL(a.href), 1000)
+    }
+
+    function aoaToCSV(aoa) {
+      return aoa.map(row => row.map(v=>{
+        const s = v==null ? '' : String(v)
+        const needsQuote = /[",\n;]/.test(s)
+        const q = s.replace(/"/g,'""')
+        return needsQuote ? `"${q}"` : q
+      }).join(',')).join('\n')
+    }
+
+    function downloadCSV(includeContent=true, template=false) {
+      const aoa = toAOA(includeContent, template)
+      const csv = aoaToCSV(aoa)
+      const name = (titleEl.value || 'inventario') + (template?'_plantilla':'') + '.csv'
+      downloadBlob(name, new Blob([csv], {type:'text/csv;charset=utf-8'}))
+    }
+
+    function downloadXLSX(includeContent=true, template=false) {
+      const aoa = toAOA(includeContent, template)
+      if (window.XLSX && XLSX.utils && XLSX.writeFile) {
+        const wb = XLSX.utils.book_new()
+        const ws = XLSX.utils.aoa_to_sheet(aoa)
+        XLSX.utils.book_append_sheet(wb, ws, 'Inventario')
+        const name = (titleEl.value || 'inventario') + (template?'_plantilla':'') + '.xlsx'
+        XLSX.writeFile(wb, name)
+      } else {
+        downloadCSV(includeContent, template)
+      }
+    }
+
+    function saveJSON() {
+      const obj = {
+        title: titleEl.value || '',
+        subtitle: subtitleEl.value || '',
+        headers: getHeaders(),
+        data: getData()
+      }
+      const json = JSON.stringify(obj)
+      const name = (titleEl.value || 'inventario') + '.json'
+      downloadBlob(name, new Blob([json], {type:'application/json'}))
+    }
+
+    function loadJSONText(text) {
+      try{
+        const obj = JSON.parse(text)
+        titleEl.value = obj.title || ''
+        subtitleEl.value = obj.subtitle || ''
+        syncCaption()
+        const headers = Array.isArray(obj.headers) ? obj.headers : []
+        const data = Array.isArray(obj.data) ? obj.data : []
+        const rows = data.length || Math.max(parseInt(rowsEl.value)||0, 1)
+        const cols = headers.length || (data[0] ? data[0].length : Math.max(parseInt(colsEl.value)||0, 1))
+        colsEl.value = cols
+        rowsEl.value = rows
+        buildGrid(cols, rows, headers, data)
+      }catch(e){}
+    }
+
+    buildBtn.addEventListener('click', ()=>{
+      const cols = Math.max(1, Math.min(100, parseInt(colsEl.value)||5))
+      const rows = Math.max(1, Math.min(1000, parseInt(rowsEl.value)||10))
+      const headers = Array.from({length: cols}, (_,i)=>'Columna '+(i+1))
+      buildGrid(cols, rows, headers)
+    })
+    addColBtn.addEventListener('click', addColumn)
+    addRowBtn.addEventListener('click', addRow)
+    delLastColBtn.addEventListener('click', removeLastColumn)
+    delLastRowBtn.addEventListener('click', removeLastRow)
+    titleEl.addEventListener('input', syncCaption)
+    subtitleEl.addEventListener('input', syncCaption)
+    downloadXlsxBtn.addEventListener('click', ()=>downloadXLSX(true,false))
+    templateXlsxBtn.addEventListener('click', ()=>downloadXLSX(false,true))
+    downloadCsvBtn.addEventListener('click', ()=>downloadCSV(true,false))
+    templateCsvBtn.addEventListener('click', ()=>downloadCSV(false,true))
+    saveJsonBtn.addEventListener('click', saveJSON)
+    openJsonBtn.addEventListener('click', ()=>openJsonInput.click())
+    openJsonInput.addEventListener('change', e=>{
+      const f = e.target.files && e.target.files[0]
+      if (!f) return
+      const r = new FileReader()
+      r.onload = ev => loadJSONText(String(ev.target.result||''))
+      r.readAsText(f)
+    })
+    buildBtn.click()
+  </script>
+</body>
+</html>
